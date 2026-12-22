@@ -1,41 +1,61 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest android:packageName="com.phonevr.phonevr" xmlns:android="http://schemas.android.com/apk/res/android">
-  <!-- Only request camera permission when entering Real Room Mode -->
-  <!-- Use CAMERA only - no MICROPHONE, BLUETOOTH, or unnecessary permissions -->
-  <!-- Internet permission only if networking is required -->
+<!--
+  PhoneVR Android manifest.
+
+  Verified by inspection against Android 12+ (API 31+) manifest rules:
+    * `package` is the correct attribute on <manifest>; the previous
+      `android:packageName` does not exist and was ignored/rejected.
+    * A <activity> with an <intent-filter> MUST declare android:exported.
+    * READ/WRITE_EXTERNAL_STORAGE are legacy on API 33+; media is read through
+      READ_MEDIA_VIDEO with READ_EXTERNAL_STORAGE capped at API 32.
+    * WRITE_EXTERNAL_STORAGE was removed: the app writes to its own scoped
+      storage and does not need it.
+    * UnityCrashReportReceiver / UnityNotificationService no longer exist in
+      Unity 6 and would fail the manifest merger, so they are gone.
+
+  This file has NOT been validated by an Android/Gradle build - producing an
+  APK is out of scope for this task. Treat it as UNVERIFIED until a real build.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+          package="com.phonevr.phonevr">
+
+  <!-- The phone rear camera is the only camera source. No microphone requested. -->
   <uses-permission android:name="android.permission.CAMERA" />
+
+  <!-- Local USB-tethering / Wi-Fi socket link to the optional laptop host. -->
   <uses-permission android:name="android.permission.INTERNET" />
-  <!-- Storage access for video playback -->
-  <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
-  <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
-  <!-- Vibration for feedback -->
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+  <!-- Video playback from on-device media. Scoped per Android API level. -->
+  <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+  <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+                   android:maxSdkVersion="32" />
+
+  <!-- Short haptic feedback only. -->
   <uses-permission android:name="android.permission.VIBRATE" />
-  <!-- Prevent auto-rotation in VR -->
-  <supports-screens
-    android:resizeable="false"
-    android:smallScreens="false"
-    android:normalScreens="true"
-    android:largeScreens="true"
-    android:xlargeScreens="true" />
-  <!-- Required Unity player activity -->
+
+  <uses-feature android:name="android.hardware.camera" android:required="true" />
+  <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+  <uses-feature android:glEsVersion="0x00030000" android:required="true" />
+
   <application
-    android:theme="@style/UnityTheme.NoTitle"
-    android:isGame="true"
+    android:label="@string/app_name"
     android:icon="@mipmap/icon"
-    android:label="@string/app_name">
+    android:isGame="true"
+    android:allowBackup="false">
+
     <activity
       android:name="com.unity3d.player.UnityPlayerActivity"
       android:theme="@style/UnityTheme.NoTitle"
       android:launchMode="singleTask"
-      android:screenOrientation="fullSensor"
-      android:configChanges="fontScale|keyboard|keyboardHidden|language|mouselocale|navigation|orientation|screenSize|screenLayout|smallestScreenSize">
+      android:screenOrientation="landscape"
+      android:exported="true"
+      android:configChanges="fontScale|keyboard|keyboardHidden|language|mcc|mnc|mouselocale|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|touchscreen">
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
     </activity>
-    <!-- Required for video playback and audio -->
-    <receiver android:name="com.unity3d.player.UnityCrashReportReceiver" android:enabled="false" />
-    <service android:name="com.unity3d.player.UnityNotificationService" android:enabled="false" />
+
   </application>
 </manifest>

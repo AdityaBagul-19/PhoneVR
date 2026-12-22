@@ -48,7 +48,9 @@ namespace PhoneVR.Media
         {
             if (videoPlayer != null)
             {
-                videoPlayer.loop = loop;
+                // VideoPlayer exposes `isLooping`, not `loop`. The previous code
+                // used `videoPlayer.loop`, which does not compile (CS1061).
+                videoPlayer.isLooping = loop;
                 videoPlayer.playOnAwake = false;
                 videoPlayer.audioOutputMode = VideoAudioOutputMode.AudioSource;
 
@@ -171,6 +173,15 @@ namespace PhoneVR.Media
                 {
                     rect.sizeDelta = new Vector2(ratio * 100f, 100f);
                 }
+            }
+        }
+
+        public void SetLooping(bool shouldLoop)
+        {
+            loop = shouldLoop;
+            if (videoPlayer != null)
+            {
+                videoPlayer.isLooping = shouldLoop;
             }
         }
 

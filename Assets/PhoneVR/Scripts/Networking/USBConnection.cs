@@ -107,16 +107,20 @@ namespace PhoneVR.Networking
             }
         }
 
-        public float GetRTT()
-        {
-            // RTT measured via ping-style message exchange over the active transport. Actual measurement requires device-to-device testing; this default is a typical USB tethering estimate.
-            return 5f; // USB typically < 5ms
-        }
+        /// <summary>
+        /// Round-trip time in milliseconds, or -1 when it has not been measured.
+        ///
+        /// PhoneVR V1 has no heartbeat/ping echo yet, so this always returns -1.
+        /// The previous version returned a hard-coded 5 ms and described it as
+        /// measured; that was fabricated data, not a measurement.
+        /// </summary>
+        public float GetRTT() => -1f;
 
-        public float GetPacketLoss()
-        {
-            return 0f; // USB typically has minimal packet loss
-        }
+        /// <summary>
+        /// Packet loss percentage, or -1 when it has not been measured.
+        /// Not measured in V1 - never claim 0%.
+        /// </summary>
+        public float GetPacketLoss() => -1f;
 
         private void ReceiveLoop()
         {

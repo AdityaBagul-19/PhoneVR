@@ -8,58 +8,61 @@ namespace PhoneVR.WindowsHost.Networking
 {
     /// <summary>
     /// Network service for the Windows host.
-    /// Listens for phone connections over USB (via USB tethering IP)
-    /// or Wi-Fi on the local network.
+    /// Listens for the phone connection over USB tethering or Wi-Fi LAN.
+    ///
+    /// RTT and packet loss are NOT measured yet; the corresponding fields stay
+    /// at -1 ("unknown") until a heartbeat echo exists.
     /// </summary>
     public class NetworkService
     {
-        private TcpListener _listener;
-        private TcpClient _client;
-        private NetworkStream _stream;
-        private Thread _receiveThread;
-        private bool _isRunning = false;
-        private bool _isConnected = false;
-        private string _connectedDeviceId = "";
-        private CancellationTokenSource _cts;
+        private TcpListener? _listener;
+        private TcpClient? _client;
+        private NetworkStream? _stream;
+        private Thread? _receiveThread;
+        private CancellationTokenSource? _cts;
+
+        private bool _isRunning;
+        private bool _isConnected;
+        private string _connectedDeviceId = string.Empty;
 
         [Serializable]
         public class ConnectionInfo
         {
             public bool IsConnected;
-            public string ConnectionType; // "USB" or "Wi-Fi"
-            public string RemoteIP;
-            public float RTT;
-            public float PacketLoss;
+            public string ConnectionType = string.Empty; // "USB" or "Wi-Fi"
+            public string RemoteIP = string.Empty;
+            public float RTT = -1f;          // -1 = not measured
+            public float PacketLoss = -1f;   // -1 = not measured
         }
 
         public ConnectionInfo CurrentConnection { get; } = new ConnectionInfo();
 
-        public event Action<byte[]> OnDataReceived;
-        public event Action OnConnected;
-        public event Action OnDisconnected;
+        public event Action<byte[]>? OnDataReceived;
+        public event Action? OnConnected;
+        public event Action? OnDisconnected;
 
-        public async Task InitializeAsync()
+        public Task InitializeAsync()
         {
             _cts = new CancellationTokenSource();
             _isRunning = true;
 
-            // Listen on port 8889 for incoming phone connections
+            // Listen on port 8889 for incoming phone connections.
             _listener = new TcpListener(IPAddress.Any, 8889);
             _listener.Start();
 
-            // Start accepting connections
-            _ = AcceptConnectionsAsync(_cts.Token);
+            _ = AcceptConnectionsAsync(_listener, _cts.Token);
 
             Console.WriteLine("[NETWORK] Network service initialized. Listening on port 8889");
+            return Task.CompletedTask;
         }
 
-        private async Task AcceptConnectionsAsync(CancellationToken token)
+        private async Task AcceptConnectionsAsync(TcpListener listener, CancellationToken token)
         {
             while (_isRunning && !token.IsCancellationRequested)
             {
                 try
                 {
-                    var client = await _listener.AcceptTcpClientAsync();
+                    var client = await listener.AcceptTcpClientAsync(token);
                     var remoteEP = client.Client.RemoteEndPoint as IPEndPoint;
                     var remoteIP = remoteEP?.Address.ToString() ?? "unknown";
 
@@ -67,7 +70,8 @@ namespace PhoneVR.WindowsHost.Networking
 
                     if (_client != null)
                     {
-                        // Reject - only one phone at a time
+                        // Only one phone at a time.
+                        Console.WriteLine("[NETWORK] Already connected; rejecting second client.");
                         client.Close();
                         continue;
                     }
@@ -79,16 +83,19 @@ namespace PhoneVR.WindowsHost.Networking
 
                     CurrentConnection.IsConnected = true;
                     CurrentConnection.RemoteIP = remoteIP;
-                    CurrentConnection.ConnectionType = IsUSBConnection(remoteIP) ? "USB" : "Wi-Fi";
+                    CurrentConnection.ConnectionType = ClassifyConnection(remoteIP) ? "USB" : "Wi-Fi";
 
                     OnConnected?.Invoke();
-
-                    // Start receive thread
-                    _receiveThread = new Thread(ReceiveLoop);
-                    _receiveThread.IsBackground = true;
-                    _receiveThread.Start();
+                    StartReceiveThread(client);
                 }
-                catch (ObjectDisposedException) { break; }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (ObjectDisposedException)
+                {
+                    break;
+                }
                 catch (Exception ex)
                 {
                     Console.WriteLine($"[NETWORK] Accept error: {ex.Message}");
@@ -96,53 +103,76 @@ namespace PhoneVR.WindowsHost.Networking
             }
         }
 
-        private bool IsUSBConnection(string ip)
+        private void StartReceiveThread(TcpClient client)
         {
-            // USB tethering typically uses link-local or specific subnet
-            // This is a heuristic - actual detection depends on OS configuration
-            return ip.StartsWith("169.254.") || ip.StartsWith("192.168.");
+            _receiveThread = new Thread(() => ReceiveLoop(client))
+            {
+                IsBackground = true,
+                Name = "PhoneVR.Receive"
+            };
+            _receiveThread.Start();
         }
 
-        private void ReceiveLoop()
+        /// <summary>
+        /// Heuristic only. Android USB tethering (RNDIS) hands out 192.168.42.x
+        /// addresses; ordinary Wi-Fi LANs use other 192.168.x.x / 10.x ranges.
+        /// The previous check classified ALL 192.168.* as USB, which mislabelled
+        /// every Wi-Fi client. A real answer needs interface inspection, which is
+        /// not implemented.
+        /// </summary>
+        private static bool IsLikelyUsbTether(string ip)
+        {
+            return ip.StartsWith("192.168.42.", StringComparison.Ordinal);
+        }
+
+        private static bool ClassifyConnection(string ip)
+        {
+            return IsLikelyUsbTether(ip);
+        }
+
+        private void ReceiveLoop(TcpClient client)
         {
             try
             {
+                var stream = client.GetStream();
                 byte[] buffer = new byte[4096];
-                while (_isConnected && _client.Connected)
-                {
-                    int bytesRead = _stream.Read(buffer, 0, buffer.Length);
-                    if (bytesRead > 0)
-                    {
-                        byte[] received = new byte[bytesRead];
-                        Array.Copy(buffer, received, bytesRead);
 
-                        // Invoke on main thread equivalent
-                        OnDataReceived?.Invoke(received);
-                    }
-                    else
+                while (_isConnected && client.Connected)
+                {
+                    int bytesRead = stream.Read(buffer, 0, buffer.Length);
+                    if (bytesRead <= 0)
                     {
                         break;
                     }
+
+                    byte[] received = new byte[bytesRead];
+                    Array.Copy(buffer, received, bytesRead);
+
+                    OnDataReceived?.Invoke(received);
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not ThreadInterruptedException)
             {
                 Console.WriteLine($"[NETWORK] Receive error: {ex.Message}");
             }
 
             _isConnected = false;
+            CurrentConnection.IsConnected = false;
             OnDisconnected?.Invoke();
         }
 
         public void Update()
         {
-            // Update connection health metrics
-            // RTT, packet loss measurement would go here
+            // RTT / packet-loss sampling would live here once a heartbeat echo
+            // is implemented. Left empty deliberately - reporting 0 would be fake.
         }
 
-        public bool Send(byte[] data, bool reliable = true)
+        public bool Send(byte[] data)
         {
-            if (!_isConnected || _stream == null) return false;
+            if (!_isConnected || _stream == null)
+            {
+                return false;
+            }
 
             try
             {
@@ -166,13 +196,20 @@ namespace PhoneVR.WindowsHost.Networking
         {
             _isRunning = false;
             _isConnected = false;
+            CurrentConnection.IsConnected = false;
 
             _cts?.Cancel();
 
             _receiveThread?.Interrupt();
-            _stream?.Close();
-            _client?.Close();
-            _listener?.Stop();
+
+            try { _stream?.Close(); } catch { /* already torn down */ }
+            try { _client?.Close(); } catch { /* already torn down */ }
+            try { _listener?.Stop(); } catch { /* already torn down */ }
+
+            _stream = null;
+            _client = null;
+            _listener = null;
+            _receiveThread = null;
 
             Console.WriteLine("[NETWORK] Network service shut down");
         }

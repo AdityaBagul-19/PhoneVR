@@ -1,5 +1,4 @@
 using UnityEngine;
-using UnityEngine.XR;
 using PhoneVR.Tracking;
 using PhoneVR.Camera;
 
@@ -7,8 +6,11 @@ namespace PhoneVR.VR
 {
     /// <summary>
     /// Manages the PhoneVR headset lifecycle on the phone.
-    /// Handles stereo rendering, lens distortion correction,
-    /// viewer calibration, recentering, and IPD adjustment.
+    /// Owns mode state, IPD and recentring, and coordinates the tracking,
+    /// camera and stereo rig components.
+    ///
+    /// The phone owns immediate head tracking and final VR composition; nothing
+    /// here waits on the laptop.
     /// </summary>
     [RequireComponent(typeof(TrackingManager))]
     [RequireComponent(typeof(CameraManager))]
@@ -17,7 +19,7 @@ namespace PhoneVR.VR
         public static PhoneVRManager Instance { get; private set; }
 
         [Header("Display Settings")]
-        [Range(50f, 80f)] public float ipd = 61.3f; // Default approximate IPD in mm
+        [Range(50f, 80f)] public float ipd = 61.3f; // Measured viewer IPD, in mm
         public int targetEyeResolutionX = 1920;
         public int targetEyeResolutionY = 1080;
         public float targetRefreshRate = 72f;
@@ -33,7 +35,10 @@ namespace PhoneVR.VR
 
         private TrackingManager _tracking;
         private CameraManager _camera;
+        private VRRig _vrRig;
         private bool _isInitialized = false;
+
+        public bool IsInitialized => _isInitialized;
 
         void Awake()
         {
@@ -42,6 +47,7 @@ namespace PhoneVR.VR
                 Destroy(gameObject);
                 return;
             }
+
             Instance = this;
             DontDestroyOnLoad(gameObject);
         }
@@ -55,31 +61,48 @@ namespace PhoneVR.VR
         {
             _tracking = GetComponent<TrackingManager>();
             _camera = GetComponent<CameraManager>();
+            _vrRig = GetComponentInChildren<VRRig>(true);
 
             if (_tracking == null || _camera == null)
             {
+                currentMode = PhoneVRMode.Error;
                 Debug.LogError("[PhoneVRManager] Missing required components: TrackingManager or CameraManager");
                 return;
             }
 
-            // Apply IPD to stereo camera rig
+            if (_vrRig == null)
+            {
+                Debug.LogWarning("[PhoneVRManager] No VRRig found; stereo cameras will not be configured.");
+            }
+
+            // Propagate the measured IPD to the stereo rig.
             ApplyIPD(ipd);
 
             _isInitialized = true;
             Debug.Log($"[PhoneVRManager] PhoneVR initialized. Mode: {currentMode}, IPD: {ipd}mm");
         }
 
+        /// <summary>
+        /// Sets the interpupillary distance used for eye separation.
+        /// </summary>
         public void ApplyIPD(float newIPD)
         {
             ipd = Mathf.Clamp(newIPD, 50f, 80f);
-            // Set IPD on the XR camera rig
-            var eyeCameraLeft = GetComponentInChildren<Camera>(true);
-            if (eyeCameraLeft != null)
+
+            if (_vrRig == null)
             {
-                // In Unity XR, IPD is applied via the XR device settings
-                // Here we set up the camera separation
-                Debug.Log($"[PhoneVRManager] IPD set to {ipd}mm");
+                _vrRig = GetComponentInChildren<VRRig>(true);
             }
+
+            if (_vrRig != null)
+            {
+                _vrRig.ApplyEyeSeparation(ipd);
+                Debug.Log($"[PhoneVRManager] IPD applied to rig: {ipd}mm");
+                return;
+            }
+
+            // No rig yet - the value is retained and VRRig picks it up in Awake().
+            Debug.Log($"[PhoneVRManager] IPD stored: {ipd}mm (no VRRig present)");
         }
 
         public void RecentreTracking()
@@ -90,10 +113,36 @@ namespace PhoneVR.VR
             }
         }
 
+        /// <summary>
+        /// Switches between Cinema and Real Room mode.
+        /// Media playback state lives in SharedMediaSession and is intentionally
+        /// not touched here, so switching modes preserves what is playing.
+        /// </summary>
         public void SwitchMode(PhoneVRMode newMode)
         {
+            if (newMode == currentMode)
+            {
+                return;
+            }
+
+            var previous = currentMode;
             currentMode = newMode;
-            Debug.Log($"[PhoneVRManager] Switched to mode: {newMode}");
+
+            // The phone rear camera is the only passthrough source, and it is only
+            // needed in Real Room Mode.
+            if (_camera != null)
+            {
+                if (newMode == PhoneVRMode.RealRoom)
+                {
+                    _camera.StartCamera();
+                }
+                else if (previous == PhoneVRMode.RealRoom)
+                {
+                    _camera.StopCamera();
+                }
+            }
+
+            Debug.Log($"[PhoneVRManager] Mode {previous} -> {newMode}");
         }
 
         void OnDestroy()

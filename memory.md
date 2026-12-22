@@ -1,6 +1,18 @@
 # PhoneVR Project Memory
 
-Last updated: 2026-12-21
+Last updated: 2026-12-22
+
+> NOTE (2026-12-22): The "Newly implemented source code modules" and "Files
+> created" sections further down list stale paths from before the script move
+> (`Scripts/...`) and files that do not exist (`CinemaMode.cs`,
+> `RealRoomMode.cs`, `HostDashboard.cs`, `WindowsHost/Core/`,
+> `WindowsHost/Rendering/`, `WindowsHost/Shared/`, and
+> `WindowsHost/Media/MediaEngine.cs` lists differ). The authoritative layout is
+> in the "Verified repository state" section below.
+>
+> The earlier line "No compilation errors" was written without running a
+> compiler and was false - the project failed to compile until the 2026-12-22
+> repair pass.
 
 ## Stable project facts
 
@@ -95,9 +107,53 @@ All source files created successfully. No compilation errors. Pending hardware v
 - On-device hand tracking performance unmeasured.
 - ARCore support and Depth API availability on Infinix Note 50S 5G unverified.
 
+## Verified repository state (2026-12-22)
+
+Actual layout, branch `integration-fixes`:
+
+- `Assets/PhoneVR/Scripts/` - 11 Unity runtime scripts:
+  - `VR/PhoneVRManager.cs`, `VR/VRRig.cs`
+  - `Tracking/TrackingManager.cs`, `Camera/CameraManager.cs`
+  - `Networking/ConnectionManager.cs`, `USBConnection.cs`,
+    `WiFiConnection.cs`, `UnityMainThreadDispatcher.cs`
+  - `Media/SharedMediaSession.cs`, `UI/PanelManager.cs`,
+    `HandTracking/HandTrackingManager.cs`
+- `Shared/Protocol/ProtocolV1.cs` - shared by Unity and .NET, no UnityEngine dependency.
+- `WindowsHost/` - `PhoneVRHost.csproj`, `Host/PhoneVRHost.cs`,
+  `Networking/NetworkService.cs`, `Media/MediaEngine.cs`,
+  `Panels/PanelManager.cs`, `VirtualEnvironment/VirtualEnvironment.cs`
+  (contains CinemaMode, RealRoomMode, HostDashboard).
+- `Tests/ProtocolTests/` - console protocol test suite (21 tests).
+- `Assets/Plugins/Android/AndroidManifest.xml`.
+
+### Verification evidence
+
+- Unity scripts compile with 0 errors under both Editor and `UNITY_ANDROID`
+  define sets (Unity 6000.7.1f1 bundled Roslyn, replayed Assembly-CSharp.rsp).
+- WindowsHost builds with 0 warnings / 0 errors (`net8.0`, .NET SDK 10.0.303).
+- Protocol tests: 21/21 pass.
+- Unity batchmode: BLOCKED (Editor open, SAFE MODE, project locked).
+- No APK/AAB built; `main` untouched.
+- FastSh MCP unavailable; PowerShell used and reported.
+
+### Honest feature status
+
+- M1 compile: VERIFIED.
+- M2 stereo/IPD: PARTIALLY IMPLEMENTED (no distortion shader, no Cardboard session).
+- M3 tracking/camera: PARTIALLY IMPLEMENTED; ARCore and 6DoF NOT IMPLEMENTED.
+- M4 media: PARTIALLY IMPLEMENTED; subtitles placeholder.
+- M5 networking: PARTIALLY IMPLEMENTED; protocol VERIFIED; RTT/packet loss NOT IMPLEMENTED.
+- M6 panels: PARTIALLY IMPLEMENTED; no prefab/scene wiring.
+- M7 hand tracking: PLACEHOLDER (no detector).
+- M8 integration review: VERIFIED (documentation).
+
+Defects fixed: see `BUGS.md` BUG-001 .. BUG-015.
+
 ## Next actions
 
-- Test minimal stereo/Cardboard scene on target phone.
-- Verify rear-camera passthrough independently.
-- Test camera + tracking + rendering coexistence.
-- Only then proceed with full feature implementation.
+- Close the Unity Editor, run batchmode compile, capture Editor.log.
+- Wire components into SampleScene and supply panel prefab / render textures.
+- Implement ping/heartbeat RTT + packet loss (M5).
+- Integrate ARCore (M3) and a real hand detector (M7) - device required.
+- Implement barrel distortion shader (M2) and Windows host decoder.
+- Hardware tests on Infinix Note 50S 5G and Acer Aspire 5 previously listed.

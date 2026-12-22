@@ -1,8 +1,11 @@
 using System;
-using System.Net;
-using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
+
+using PhoneVR.WindowsHost.Media;
+using PhoneVR.WindowsHost.Networking;
+using PhoneVR.WindowsHost.Panels;
+using PhoneVR.WindowsHost.VirtualEnvironment;
 
 namespace PhoneVR.WindowsHost.Host
 {
@@ -11,19 +14,18 @@ namespace PhoneVR.WindowsHost.Host
     /// Provides dashboard, connection management, media services,
     /// and panel management for the paired Android phone.
     /// </summary>
-    class Program
+    internal static class Program
     {
-        static async Task Main(string[] args)
+        private static async Task Main(string[] args)
         {
             Console.WriteLine("========================================");
             Console.WriteLine("   PhoneVR Windows Host v1.0.0");
             Console.WriteLine("========================================");
             Console.WriteLine();
 
-            // Validate hardware constraints
             Console.WriteLine("[INFO] Hardware constraints:");
             Console.WriteLine("  - Laptop camera: PROHIBITED");
-            Console.WriteLine("  - Phone rear camera: Only camera source");
+            Console.WriteLine("  - Phone rear camera: only camera source");
             Console.WriteLine("  - Phone owns immediate head tracking");
             Console.WriteLine();
 
@@ -34,10 +36,15 @@ namespace PhoneVR.WindowsHost.Host
                 await host.InitializeAsync();
                 await host.RunAsync();
             }
+            catch (OperationCanceledException)
+            {
+                // Normal Ctrl+C path.
+            }
             catch (Exception ex)
             {
                 Console.WriteLine($"[FATAL] Host application error: {ex.Message}");
                 Console.WriteLine(ex.StackTrace);
+                Environment.ExitCode = 1;
             }
 
             Console.WriteLine("PhoneVR Host shutting down...");
@@ -47,28 +54,30 @@ namespace PhoneVR.WindowsHost.Host
     /// <summary>
     /// The PhoneVR Windows host service.
     /// Manages connections, media, panels, and virtual environment.
+    ///
+    /// The host is an OPTIONAL accelerator: it never drives head tracking and
+    /// the phone keeps rendering if this process is not running.
     /// </summary>
     public class PhoneVRHost
     {
-        private NetworkService _networkService;
-        private MediaEngine _mediaEngine;
-        private PanelManager _panelManager;
-        private VirtualEnvironment _virtualEnvironment;
-        private HostDashboard _dashboard;
+        private readonly CancellationTokenSource _cts = new CancellationTokenSource();
 
-        private bool _isRunning = false;
-        private CancellationTokenSource _cts;
+        private NetworkService? _networkService;
+        private MediaEngine? _mediaEngine;
+        private PanelManager? _panelManager;
+        private VirtualEnvironmentService? _virtualEnvironment;
+        private HostDashboard? _dashboard;
+
+        private bool _isRunning;
 
         public async Task InitializeAsync()
         {
             Console.WriteLine("[INIT] Initializing PhoneVR Host...");
 
-            _cts = new CancellationTokenSource();
-
             _networkService = new NetworkService();
             _mediaEngine = new MediaEngine();
             _panelManager = new PanelManager();
-            _virtualEnvironment = new VirtualEnvironment();
+            _virtualEnvironment = new VirtualEnvironmentService();
             _dashboard = new HostDashboard(this);
 
             await _networkService.InitializeAsync();
@@ -91,27 +100,27 @@ namespace PhoneVR.WindowsHost.Host
                 _cts.Cancel();
             };
 
-            while (_isRunning && !_cts.Token.IsCancellationRequested)
+            try
             {
-                // Update dashboard
-                _dashboard.Update();
+                while (_isRunning && !_cts.Token.IsCancellationRequested)
+                {
+                    _dashboard?.Update();
+                    _networkService?.Update();
+                    _mediaEngine?.Update();
+                    _panelManager?.Update();
 
-                // Update network service
-                _networkService.Update();
-
-                // Update media engine
-                _mediaEngine.Update();
-
-                // Update panel manager
-                _panelManager.Update();
-
-                await Task.Delay(16, _cts.Token); // ~60 FPS
+                    await Task.Delay(16, _cts.Token); // ~60 Hz loop
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // Expected on shutdown.
             }
 
             await ShutdownAsync();
         }
 
-        public async Task ShutdownAsync()
+        public Task ShutdownAsync()
         {
             Console.WriteLine("[SHUTDOWN] Shutting down PhoneVR Host...");
 
@@ -119,14 +128,17 @@ namespace PhoneVR.WindowsHost.Host
             _mediaEngine?.Shutdown();
             _panelManager?.Shutdown();
             _virtualEnvironment?.Shutdown();
+            _cts.Cancel();
+            _cts.Dispose();
 
             _isRunning = false;
             Console.WriteLine("[SHUTDOWN] PhoneVR Host stopped");
+            return Task.CompletedTask;
         }
 
-        public NetworkService GetNetworkService() => _networkService;
-        public MediaEngine GetMediaEngine() => _mediaEngine;
-        public PanelManager GetPanelManager() => _panelManager;
-        public VirtualEnvironment GetVirtualEnvironment() => _virtualEnvironment;
+        public NetworkService? GetNetworkService() => _networkService;
+        public MediaEngine? GetMediaEngine() => _mediaEngine;
+        public PanelManager? GetPanelManager() => _panelManager;
+        public VirtualEnvironmentService? GetVirtualEnvironment() => _virtualEnvironment;
     }
 }

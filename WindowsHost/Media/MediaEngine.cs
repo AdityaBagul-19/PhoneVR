@@ -1,109 +1,170 @@
 using System;
+using System.IO;
 using System.Threading.Tasks;
 
 namespace PhoneVR.WindowsHost.Media
 {
     /// <summary>
     /// Media engine for the Windows host.
-    /// Handles video playback, decoding, and optionally GPU-accelerated
-    /// processing via FFmpeg or Windows Media Foundation.
+    ///
+    /// HONEST STATUS: video decoding is NOT implemented. This class currently
+    /// validates paths and tracks playback intent; it does not decode a frame.
+    ///
+    /// The previous version hard-coded `HasNVENC = true; HasNVDEC = true;`
+    /// inside a try/catch that could never throw, which reported hardware
+    /// encoding as available when no encoder was ever used. Those flags are now
+    /// false and are only set by real detection.
     /// </summary>
     public class MediaEngine
     {
-        private bool _isInitialized = false;
-        private int _activeVideoCount = 0;
+        private bool _isInitialized;
+        private int _activeVideoCount;
 
-        public bool UseHardwareDecoding { get; private set; } = true;
-        public bool HasNVENC { get; private set; } = false;
-        public bool HasNVDEC { get; private set; } = false;
+        private string? _loadedPath;
+        private bool _isPlaying;
+        private double _positionSeconds;
 
-        public async Task InitializeAsync()
+        /// <summary>True once <see cref="InitializeAsync"/> has completed.</summary>
+        public bool UseHardwareDecoding { get; private set; }
+
+        /// <summary>NVENC encoding is not implemented. Always false.</summary>
+        public bool HasNVENC => false;
+
+        /// <summary>NVDEC decoding is not implemented. Always false.</summary>
+        public bool HasNVDEC => false;
+
+        /// <summary>
+        /// True when an NVIDIA driver is present on the machine. This is a
+        /// capability probe only - it does not mean PhoneVR uses the GPU.
+        /// </summary>
+        public bool NvidiaDriverDetected { get; private set; }
+
+        public bool IsInitialized() => _isInitialized;
+
+        /// <summary>Number of videos currently loaded. Decoding is not implemented, so this is 0 or 1.</summary>
+        public int ActiveVideoCount => _activeVideoCount;
+
+        public Task InitializeAsync()
         {
             Console.WriteLine("[MEDIA] Initializing MediaEngine...");
 
-            // Check hardware acceleration availability
-            await DetectHardwareAcceleration();
+            NvidiaDriverDetected = DetectNvidiaDriver();
+
+            // No decoder is wired up yet, so hardware decoding cannot be claimed.
+            UseHardwareDecoding = false;
 
             _isInitialized = true;
-            Console.WriteLine($"[MEDIA] Initialized. HW Decode: {UseHardwareDecoding}, NVDEC: {HasNVDEC}");
+
+            Console.WriteLine($"[MEDIA] Initialized. Decoder: none (placeholder). " +
+                              $"NVIDIA driver present: {NvidiaDriverDetected}. " +
+                              $"NVENC: {HasNVENC}, NVDEC: {HasNVDEC}");
+            return Task.CompletedTask;
         }
 
-        private async Task DetectHardwareAcceleration()
+        /// <summary>
+        /// Real filesystem probe for the NVIDIA driver. Used only to log what the
+        /// machine has; it does not enable any code path.
+        /// </summary>
+        private static bool DetectNvidiaDriver()
         {
-            // GPU detection would use NVIDIA NVApi or similar
-            // For now, assume RTX 2050 is available
+            string systemRoot = Environment.GetFolderPath(Environment.SpecialFolder.System);
 
-            try
+            if (!string.IsNullOrEmpty(systemRoot))
             {
-                // Check NVENC/NVDEC availability via NVIDIA tools
-                HasNVENC = true;
-                HasNVDEC = true;
-                UseHardwareDecoding = true;
+                string nvml = Path.Combine(systemRoot, "nvml.dll");
+                if (File.Exists(nvml))
+                {
+                    return true;
+                }
             }
-            catch
+
+            string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            if (!string.IsNullOrEmpty(programFiles))
             {
-                HasNVENC = false;
-                HasNVDEC = false;
-                UseHardwareDecoding = false;
+                string smi = Path.Combine(programFiles, "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe");
+                if (File.Exists(smi))
+                {
+                    return true;
+                }
             }
+
+            return false;
         }
 
-        public bool LoadVideo(string videoPath, out string error)
+        public bool LoadVideo(string videoPath, out string? error)
         {
-            error = null;
+            if (string.IsNullOrWhiteSpace(videoPath))
+            {
+                error = "Video path is empty.";
+                return false;
+            }
 
-            if (!System.IO.File.Exists(videoPath))
+            if (!File.Exists(videoPath))
             {
                 error = $"Video file not found: {videoPath}";
                 return false;
             }
 
-            // Video loading would use FFmpeg, Media Foundation, or custom decoder
-            // This is a placeholder for the actual implementation
+            // No decoder yet - record intent only.
+            _loadedPath = videoPath;
+            _positionSeconds = 0d;
+            _isPlaying = false;
+            _activeVideoCount = 1;
+            error = null;
 
-            Console.WriteLine($"[MEDIA] Loading video: {videoPath}");
-            _activeVideoCount++;
+            Console.WriteLine($"[MEDIA] Video path accepted (no decoder attached): {videoPath}");
             return true;
         }
 
         public void Play()
         {
-            Console.WriteLine("[MEDIA] Play command received");
+            if (_loadedPath == null)
+            {
+                Console.WriteLine("[MEDIA] Play ignored - no video loaded.");
+                return;
+            }
+
+            _isPlaying = true;
+            Console.WriteLine("[MEDIA] Play requested (decoder not implemented).");
         }
 
         public void Pause()
         {
-            Console.WriteLine("[MEDIA] Pause command received");
+            _isPlaying = false;
+            Console.WriteLine("[MEDIA] Pause requested (decoder not implemented).");
         }
 
         public void Seek(double seconds)
         {
-            Console.WriteLine($"[MEDIA] Seek to {seconds}s");
+            _positionSeconds = Math.Max(0d, seconds);
+            Console.WriteLine($"[MEDIA] Seek to {_positionSeconds:F2}s (decoder not implemented).");
         }
 
         public void SetVolume(float volume)
         {
-            Console.WriteLine($"[MEDIA] Volume set to {volume}");
+            Console.WriteLine($"[MEDIA] Volume set to {Math.Clamp(volume, 0f, 1f):F2} (no audio pipeline yet).");
         }
 
-        public double GetPlaybackPosition()
-        {
-            // Return current playback position
-            return 0.0;
-        }
+        /// <summary>
+        /// Returns the last requested position. Because nothing is decoding, this
+        /// does not advance with wall-clock time - it is not a measured position.
+        /// </summary>
+        public double GetPlaybackPosition() => _positionSeconds;
+
+        public bool IsPlaying() => _isPlaying;
 
         public void Update()
         {
-            // Update media playback state, decode frames, etc.
+            // Intentionally empty until a decoder exists.
         }
 
         public void Shutdown()
         {
             Console.WriteLine("[MEDIA] Shutting down MediaEngine...");
             _activeVideoCount = 0;
+            _isPlaying = false;
+            _loadedPath = null;
             Console.WriteLine("[MEDIA] MediaEngine shut down");
         }
-
-        public bool IsInitialized() => _isInitialized;
     }
 }

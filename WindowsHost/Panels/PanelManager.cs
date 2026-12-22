@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 
 namespace PhoneVR.WindowsHost.Panels
 {
@@ -21,8 +22,16 @@ namespace PhoneVR.WindowsHost.Panels
             public string ContentType; // "video", "web", "media-player", etc.
         }
 
-        private List<PanelInfo> _panels = new List<PanelInfo>();
+        private readonly List<PanelInfo> _panels = new List<PanelInfo>();
         private Guid _selectedPanelId = Guid.Empty;
+
+        public Guid SelectedPanelId => _selectedPanelId;
+
+        public Task InitializeAsync()
+        {
+            Console.WriteLine($"[PANEL] Panel manager initialized with {_panels.Count} default panel(s)");
+            return Task.CompletedTask;
+        }
 
         public PanelManager()
         {

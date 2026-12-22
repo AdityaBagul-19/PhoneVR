@@ -25,10 +25,10 @@ namespace PhoneVR.Networking
         public ConnectionState connectionState = ConnectionState.Disconnected;
         public string connectedDeviceId = "";
 
-        [Header("Health Metrics")]
-        public float rttMs = 0f;
-        public float packetLossPercent = 0f;
-        public float jitterMs = 0f;
+        [Header("Health Metrics (-1 = not measured)")]
+        public float rttMs = -1f;
+        public float packetLossPercent = -1f;
+        public float jitterMs = -1f;
 
         private USBConnection _usbConnection;
         private WiFiConnection _wifiConnection;
@@ -106,34 +106,52 @@ namespace PhoneVR.Networking
             if (!_healthMetrics.ContainsKey(type)) return;
 
             var health = _healthMetrics[type];
+
+            // -1 means "not measured". Store it as-is rather than coercing to 0,
+            // which would look like a perfect connection.
             health.rttMs = rtt;
             health.packetLossPercent = packetLoss;
             health.lastUpdate = Time.time;
 
-            // Log health for debugging
-            // Debug.Log($"[ConnectionManager] {type}: RTT={rtt}ms, Loss={packetLoss}%");
+            // Mirror onto the public fields so the UI can show "unknown" honestly.
+            if (type == activeConnection)
+            {
+                rttMs = rtt;
+                packetLossPercent = packetLoss;
+            }
         }
 
+        /// <summary>
+        /// Picks a transport to try.
+        ///
+        /// RTT and packet loss are NOT measured in V1 (GetRTT/GetPacketLoss return
+        /// -1 = unknown), so "healthiest connection" scoring cannot be done
+        /// honestly. Until real measurements exist this falls back to a fixed
+        /// priority: USB first, then Wi-Fi.
+        /// </summary>
         private void SelectBestConnection()
         {
-            ConnectionType bestType = ConnectionType.None;
-            float bestScore = float.MaxValue;
-
-            foreach (var kvp in _healthMetrics)
+            if (_usbConnection != null && _usbConnection.IsConnected)
             {
-                if (kvp.Value.packetLossPercent > 30f) continue; // Skip unhealthy connections
-
-                float score = kvp.Value.rttMs + (kvp.Value.packetLossPercent * 10f);
-                if (score < bestScore)
-                {
-                    bestScore = score;
-                    bestType = kvp.Key;
-                }
+                Connect(ConnectionType.USB);
+                return;
             }
 
-            if (bestType != ConnectionType.None)
+            if (_wifiConnection != null && _wifiConnection.IsConnected)
             {
-                Connect(bestType);
+                Connect(ConnectionType.WiFi);
+                return;
+            }
+
+            // Neither transport reports a live socket; attempt to open one.
+            if (_usbConnection != null && Connect(ConnectionType.USB))
+            {
+                return;
+            }
+
+            if (_wifiConnection != null)
+            {
+                Connect(ConnectionType.WiFi);
             }
         }
 

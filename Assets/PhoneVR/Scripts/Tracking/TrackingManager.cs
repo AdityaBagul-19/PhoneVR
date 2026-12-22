@@ -3,38 +3,54 @@ using UnityEngine;
 namespace PhoneVR.Tracking
 {
     /// <summary>
-    /// Manages head tracking on the phone using IMU sensors (gyroscope,
-    /// accelerometer) and ARCore where available.
-    /// The phone owns immediate head tracking - this never depends on
-    /// laptop response.
+    /// Head tracking for the phone.
+    ///
+    /// SCOPE - read before trusting this component:
+    ///   * 3DoF ORIENTATION tracking only, from the gyroscope.
+    ///   * There is NO positional (6DoF) tracking. The accelerometer is used
+    ///     for nothing here; double-integrating it produces drift, not position,
+    ///     and the previous version of this file exposed a fake `position` value
+    ///     derived from raw acceleration. That has been removed.
+    ///   * ARCore is NOT active. <see cref="CheckARCoreAvailability"/> returns
+    ///     false until the exact device is verified.
+    ///
+    /// Tracking runs entirely on the phone and never waits on the laptop, so the
+    /// head response stays local even with the network down.
     /// </summary>
-    [RequireComponent(typeof(PhoneVR.VR.PhoneVRManager))]
     public class TrackingManager : MonoBehaviour
     {
         [Header("Tracking")]
         public bool useGyroscope = true;
+        [Tooltip("Stored for a future tilt-correction pass. Does not produce position.")]
         public bool useAccelerometer = true;
-        public float smoothingFactor = 0.1f;
+        [Range(0.01f, 1f)] public float smoothingFactor = 0.1f;
         public bool arCoreAvailable = false;
 
         [Header("State")]
         public bool isTrackingActive = false;
         public TrackingState trackingState = TrackingState.NotAvailable;
 
-        [Header("Pose")]
-        public Vector3 position = Vector3.zero;
+        [Header("Pose (orientation only)")]
         public Quaternion rotation = Quaternion.identity;
-        public Vector3 velocity = Vector3.zero;
+        [Tooltip("Always zero. PhoneVR V1 has no 6DoF positional tracking.")]
+        public Vector3 position = Vector3.zero;
+
+        [Header("Rig")]
+        [Tooltip("Transform that receives the head rotation. Defaults to this transform.")]
+        public Transform headTransform;
 
         private Quaternion _baseRotation = Quaternion.identity;
         private Quaternion _currentRotation = Quaternion.identity;
         private float _smoothingAlpha = 0.1f;
-        private bool _recentring = false;
 
         void Awake()
         {
-            // Initialize tracking
-            _smoothingAlpha = smoothingFactor;
+            _smoothingAlpha = Mathf.Clamp(smoothingFactor, 0.01f, 1f);
+
+            if (headTransform == null)
+            {
+                headTransform = transform;
+            }
         }
 
         void Start()
@@ -44,12 +60,12 @@ namespace PhoneVR.Tracking
 
         private void InitializeTracking()
         {
-            // Check if gyroscope is available
-            if (SystemInfo.supportsGyroscope)
+            if (SystemInfo.supportsGyroscope && useGyroscope)
             {
                 Input.gyro.enabled = true;
-                useGyroscope = true;
-                Debug.Log("[TrackingManager] Gyroscope enabled");
+                // 60 Hz is the sensor rate most Android phones deliver reliably.
+                Input.gyro.updateInterval = 1f / 60f;
+                Debug.Log("[TrackingManager] Gyroscope enabled (3DoF orientation only)");
             }
             else
             {
@@ -57,84 +73,77 @@ namespace PhoneVR.Tracking
                 Debug.LogWarning("[TrackingManager] Gyroscope not supported on this device");
             }
 
-            // Check ARCore availability - this is unverified until tested on device
             arCoreAvailable = CheckARCoreAvailability();
 
-            trackingState = arCoreAvailable ? TrackingState.Ready : TrackingState.Limited;
-            isTrackingActive = true;
+            // No gyro means no head tracking at all. Do not pretend otherwise.
+            trackingState = useGyroscope
+                ? (arCoreAvailable ? TrackingState.Ready : TrackingState.Limited)
+                : TrackingState.NotAvailable;
 
-            Debug.Log($"[TrackingManager] Initialized. Gyro: {useGyroscope}, ARCore: {arCoreAvailable}");
+            isTrackingActive = useGyroscope;
+
+            Debug.Log($"[TrackingManager] Initialized. Gyro: {useGyroscope}, ARCore: {arCoreAvailable}, State: {trackingState}");
         }
 
+        /// <summary>
+        /// ARCore is not wired up. It must be verified against the real handset
+        /// before this can report true; returning true here would fake support.
+        /// </summary>
         private bool CheckARCoreAvailability()
         {
-            // ARCore support must be verified on the exact device.
-            // This returns false by default until hardware testing confirms.
-            // See HARDWARE_COMPATIBILITY.md for unverified status.
             return false;
         }
 
         void Update()
         {
-            if (!isTrackingActive) return;
+            if (!isTrackingActive)
+            {
+                return;
+            }
 
             UpdateTracking();
         }
 
         private void UpdateTracking()
         {
-            // Read gyroscope input for local head tracking
-            if (useGyroscope)
+            if (!useGyroscope || !Input.gyro.enabled)
             {
-                Quaternion gyroRot = Input.gyro.attitude;
-                // Convert from Unity device space to world space
-                // Gyro returns rotation relative to device starting orientation
-                Quaternion correctedRot = new Quaternion(
-                    gyroRot.x, gyroRot.y, -gyroRot.z, -gyroRot.w);
-
-                // Smooth the rotation
-                _currentRotation = Quaternion.Slerp(_currentRotation, correctedRot, _smoothingAlpha);
-
-                // Apply base offset for recentering
-                rotation = _baseRotation * _currentRotation;
+                return;
             }
 
-            // Read accelerometer for tilt compensation
-            if (useAccelerometer)
-            {
-                Vector3 accel = Input.acceleration;
-                // Simple tilt correction from gravity vector
-                // This is a placeholder - proper sensor fusion needs more work
-                position = Vector3.Lerp(position, accel * 0.1f, Time.deltaTime);
-            }
+            // Input.gyro.attitude is right-handed, but Unity is left-handed, so
+            // Z and W are negated to move into Unity's coordinate space.
+            Quaternion gyroRot = Input.gyro.attitude;
+            Quaternion correctedRot = new Quaternion(gyroRot.x, gyroRot.y, -gyroRot.z, -gyroRot.w);
 
-            // Apply rotation to the VR rig transform
-            transform.localRotation = rotation;
+            _currentRotation = Quaternion.Slerp(_currentRotation, correctedRot, _smoothingAlpha);
+
+            rotation = _baseRotation * _currentRotation;
+
+            if (headTransform != null)
+            {
+                headTransform.localRotation = rotation;
+            }
         }
 
+        /// <summary>
+        /// Makes the current head orientation the new forward direction.
+        /// </summary>
         public void Recentre()
         {
-            Debug.Log("[TrackingManager] Recentring tracking");
             _baseRotation = Quaternion.Inverse(_currentRotation);
-            _recentring = true;
-
-            // Reset position
-            position = Vector3.zero;
+            Debug.Log("[TrackingManager] Recentred");
         }
 
-        public Quaternion GetHeadRotation()
-        {
-            return rotation;
-        }
+        public Quaternion GetHeadRotation() => rotation;
 
-        public Vector3 GetHeadPosition()
-        {
-            return position;
-        }
+        /// <summary>Always Vector3.zero in V1 - no 6DoF.</summary>
+        public Vector3 GetHeadPosition() => position;
 
         public bool IsTrackingStable()
         {
-            return isTrackingActive && trackingState != TrackingState.Lost;
+            return isTrackingActive && trackingState != TrackingState.Lost
+                && trackingState != TrackingState.NotAvailable;
         }
 
         void OnApplicationPause(bool pauseStatus)
@@ -142,7 +151,8 @@ namespace PhoneVR.Tracking
             if (pauseStatus)
             {
                 isTrackingActive = false;
-                if (useGyroscope && Input.gyro.enabled)
+
+                if (Input.gyro.enabled)
                 {
                     Input.gyro.enabled = false;
                 }
@@ -150,6 +160,14 @@ namespace PhoneVR.Tracking
             else
             {
                 InitializeTracking();
+            }
+        }
+
+        void OnDestroy()
+        {
+            if (Input.gyro.enabled)
+            {
+                Input.gyro.enabled = false;
             }
         }
     }

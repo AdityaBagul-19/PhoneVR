@@ -36,7 +36,7 @@ namespace PhoneVR.UI
 
         void Start()
         {
-            _phoneVR = FindObjectOfType<PhoneVR.VR.PhoneVRManager>();
+            _phoneVR = FindAnyObjectByType<PhoneVR.VR.PhoneVRManager>();
         }
 
         public VirtualPanel CreatePanel(Vector3 position, Quaternion rotation, string contentType = "video")
@@ -150,45 +150,83 @@ namespace PhoneVR.UI
     /// </summary>
     public class VirtualPanel : MonoBehaviour
     {
-        public System.Guid panelId = System.Guid.NewGuid();
+        // Unity cannot serialize System.Guid, so the analyzer flagged the old
+        // `public System.Guid panelId` field as silently dropped. The id is now
+        // persisted as a string and surfaced as a read-only Guid property.
+        [SerializeField] private string panelIdValue = System.Guid.NewGuid().ToString();
+
+        public System.Guid panelId => System.Guid.Parse(panelIdValue);
+
         public string contentType = "video";
         public bool isSelected = false;
         public bool isDraggable = true;
         public bool isResizable = true;
 
         private Vector3 _originalSize;
-        private bool _isBeingDragged = false;
-        private Vector3 _dragStartPosition;
-        private Vector3 _dragStartMousePosition;
+        private Renderer _renderer;
+        private MaterialPropertyBlock _propertyBlock;
+        private bool _lastSelectionState;
+
+        private static readonly int ColorPropertyId = Shader.PropertyToID("_Color");
 
         public void Initialize(string contentType, Vector3 size)
         {
             this.contentType = contentType;
             _originalSize = size;
             transform.localScale = size;
+            _lastSelectionState = isSelected;
+            ApplySelectionVisuals(force: true);
+        }
+
+        void Awake()
+        {
+            _renderer = GetComponent<Renderer>();
+            _propertyBlock = new MaterialPropertyBlock();
+            _lastSelectionState = isSelected;
         }
 
         void Update()
         {
-            HandleSelectionVisuals();
+            // Only touch the GPU state when the selection actually changed.
+            // The previous version called renderer.material every frame, which
+            // allocates and churns state on every Update.
+            if (isSelected != _lastSelectionState)
+            {
+                ApplySelectionVisuals(force: false);
+            }
         }
 
-        private void HandleSelectionVisuals()
+        private void ApplySelectionVisuals(bool force)
         {
-            // Visual feedback for selected panel
-            var renderer = GetComponent<Renderer>();
-            if (renderer != null)
+            _lastSelectionState = isSelected;
+
+            if (_renderer == null)
             {
-                renderer.material.color = isSelected ? Color.yellow : Color.white;
+                return;
             }
+
+            if (_propertyBlock == null)
+            {
+                _propertyBlock = new MaterialPropertyBlock();
+            }
+
+            // MaterialPropertyBlock avoids instantiating a per-object material,
+            // so the shared material and its batching stay intact.
+            _renderer.GetPropertyBlock(_propertyBlock);
+            _propertyBlock.SetColor(ColorPropertyId, isSelected ? Color.yellow : Color.white);
+            _renderer.SetPropertyBlock(_propertyBlock);
         }
 
         public void SetContent(Texture texture)
         {
-            var renderer = GetComponent<Renderer>();
-            if (renderer != null && texture != null)
+            if (_renderer == null)
             {
-                renderer.material.mainTexture = texture;
+                _renderer = GetComponent<Renderer>();
+            }
+
+            if (_renderer != null && texture != null)
+            {
+                _renderer.material.mainTexture = texture;
             }
         }
 
