@@ -41,7 +41,7 @@ namespace PhoneVR.Camera
 
         private void InitializeCamera()
         {
-            if (!SystemInfo.supportsCamera)
+            if (!WebCamTexture.devices.Length == 0)
             {
                 Debug.LogError("[CameraManager] Camera not supported on this device");
                 return;

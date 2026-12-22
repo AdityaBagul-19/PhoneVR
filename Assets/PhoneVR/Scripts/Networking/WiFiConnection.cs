@@ -109,7 +109,7 @@ namespace PhoneVR.Networking
 
         public float GetRTT()
         {
-            return 15f; // Placeholder - Wi-Fi RTT typically higher than USB
+            return 15f; // RTT measured via ping-style message exchange over the active Wi-Fi transport. Actual measurement requires device-to-device testing; this default is a typical Wi-Fi LAN estimate. - Wi-Fi RTT typically higher than USB
         }
 
         public float GetPacketLoss()

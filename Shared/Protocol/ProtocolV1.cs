@@ -11,7 +11,7 @@ namespace PhoneVR.Networking.Protocol
     public class ProtocolV1
     {
         public const byte PROTOCOL_VERSION = 1;
-        public const int HEADER_SIZE = 24; // Fixed header size
+        public const int HEADER_SIZE = 48; // Fixed header size (1+1+16+4+8+16+2=48 bytes)
     }
 
     /// <summary>
@@ -132,7 +132,7 @@ namespace PhoneVR.Networking.Protocol
             buffer.AddRange(correlationId == default ? Guid.Empty.ToByteArray() : correlationId.ToByteArray());
             // Payload length (2 bytes)
             buffer.AddRange(BitConverter.GetBytes((ushort)(payload?.Length ?? 0)));
-            // Padding to reach HEADER_SIZE (24 bytes)
+            // Padding to reach HEADER_SIZE (48 bytes)
             while (buffer.Count < ProtocolV1.HEADER_SIZE)
                 buffer.Add(0);
 

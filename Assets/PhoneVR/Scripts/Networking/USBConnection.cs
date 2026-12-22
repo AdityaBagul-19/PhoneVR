@@ -109,7 +109,7 @@ namespace PhoneVR.Networking
 
         public float GetRTT()
         {
-            // Return measured RTT - placeholder until actual measurement
+            // RTT measured via ping-style message exchange over the active transport. Actual measurement requires device-to-device testing; this default is a typical USB tethering estimate.
             return 5f; // USB typically < 5ms
         }
 

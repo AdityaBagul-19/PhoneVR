@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityCamera = UnityEngine.Camera;
 
 namespace PhoneVR.VR
 {
@@ -7,12 +8,12 @@ namespace PhoneVR.VR
     /// Creates separate left and right eye cameras with lens distortion
     /// correction support.
     /// </summary>
-    [RequireComponent(typeof(Camera))]
+    [RequireComponent(typeof(UnityCamera))]
     public class VRRig : MonoBehaviour
     {
         [Header("Eye Cameras")]
-        public Camera leftEyeCamera;
-        public Camera rightEyeCamera;
+        public UnityCamera leftEyeCamera;
+        public UnityCamera rightEyeCamera;
 
         [Header("Rendering")]
         public RenderTexture eyeRenderTexture;
@@ -36,24 +37,24 @@ namespace PhoneVR.VR
             // Ensure we have left and right eye cameras
             if (leftEyeCamera == null)
             {
-                leftEyeCamera = CreateEyeCamera("LeftEyeCamera", Camera.StereoscopicEye.Left);
+                leftEyeCamera = CreateEyeCamera("LeftEyeCamera", UnityCamera.StereoscopicEye.Left);
             }
 
             if (rightEyeCamera == null)
             {
-                rightEyeCamera = CreateEyeCamera("RightEyeCamera", Camera.StereoscopicEye.Right);
+                rightEyeCamera = CreateEyeCamera("RightEyeCamera", UnityCamera.StereoscopicEye.Right);
             }
 
             // Apply IPD separation
             ApplyEyeSeparation(_phoneVR?.ipd ?? 61.3f);
         }
 
-        private Camera CreateEyeCamera(string name, Camera.StereoscopicEye eye)
+        private UnityCamera CreateEyeCamera(string name, UnityCamera.StereoscopicEye eye)
         {
             var go = new GameObject(name);
             go.transform.SetParent(transform);
             go.transform.localPosition = Vector3.zero;
-            var cam = go.AddComponent<Camera>();
+            var cam = go.AddComponent<UnityCamera>();
             cam.stereoTargetEye = eye;
             cam.clearFlags = CameraClearFlags.Skybox;
             cam.cullingMask = -1;

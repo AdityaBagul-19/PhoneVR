@@ -4,9 +4,9 @@ namespace PhoneVR.Tracking
 {
     /// <summary>
     /// Manages head tracking on the phone using IMU sensors (gyroscope,
-    * accelerometer) and ARCore where available.
-    * The phone owns immediate head tracking - this never depends on
-    * laptop response.
+    /// accelerometer) and ARCore where available.
+    /// The phone owns immediate head tracking - this never depends on
+    /// laptop response.
     /// </summary>
     [RequireComponent(typeof(PhoneVR.VR.PhoneVRManager))]
     public class TrackingManager : MonoBehaviour
@@ -47,7 +47,7 @@ namespace PhoneVR.Tracking
             // Check if gyroscope is available
             if (SystemInfo.supportsGyroscope)
             {
-                Input.gyroid.enabled = true;
+                Input.gyro.enabled = true;
                 useGyroscope = true;
                 Debug.Log("[TrackingManager] Gyroscope enabled");
             }
@@ -142,9 +142,9 @@ namespace PhoneVR.Tracking
             if (pauseStatus)
             {
                 isTrackingActive = false;
-                if (useGyroscope && Input.gyroid.enabled)
+                if (useGyroscope && Input.gyro.enabled)
                 {
-                    Input.gyroid.enabled = false;
+                    Input.gyro.enabled = false;
                 }
             }
             else
